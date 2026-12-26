@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import pytest
 
 from app.companion import config_catalog as cat
@@ -19,7 +18,6 @@ from app.companion.agent_config import (
     PermissionDeniedError,
     UNITS_PER_USD,
     default_new_agent_config,
-    release_b_defaults_enabled,
 )
 
 ADMIN = Actor(user_id="admin-1", role="system_admin")
@@ -301,13 +299,6 @@ def test_missing_embedding_byok_blocks_activation_without_silent_fallback():
     assert any(r.startswith("embedding:missing_credential:google_byok:customer_byok") for r in eff.unavailable_reasons)
     assert eff.embedding_funding_source is None
     assert eff.memory_enabled is True  # Never silently turns memory off
-
-
-def test_rollout_flag_defaults_off(monkeypatch):
-    monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
-    assert release_b_defaults_enabled() is False
-    monkeypatch.setenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", "1")
-    assert release_b_defaults_enabled() is True
 
 
 def test_no_preset_claims_to_be_the_default_and_the_screen_is_told_which_to_suggest():

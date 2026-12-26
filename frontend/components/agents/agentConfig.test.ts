@@ -406,6 +406,12 @@ describe("API 409 conflict mapping and spend unit conversion", () => {
     expect(picoToUsdString(2.5 * UNITS_PER_USD)).toBe("2.50");
     expect(picoToUsdString(null)).toBe("");
   });
+
+  it("keeps existing sub-cent spending limits exact when saving access changes", () => {
+    for (const limit of [1, 4_000_000_000, 1_239_000_000_000, 8_999_999_999_999_997]) {
+      expect(usdStringToPico(picoToUsdString(limit))).toBe(limit);
+    }
+  });
 });
 
 describe("blocked model safeguards, with no verified/unverified gate", () => {

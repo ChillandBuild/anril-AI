@@ -1,4 +1,5 @@
 "use client";
+import { agentConfigApi } from "@/lib/agentConfigApi";
 import { formatDate } from "@/lib/utils";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -73,6 +74,12 @@ function Characters() {
         const archived = view === "archived" ? characters ?? [] : await companionsApi.list(true).catch(() => []);
         const active = view === "active" ? characters ?? [] : await companionsApi.list().catch(() => []);
         const name = nextDraftName([...active, ...archived].map((c) => c.name));
+        const catalog = await agentConfigApi.getCatalog().catch(() => null);
+        if (catalog?.release_b_rollout_enabled === true) {
+          setPicking(name);
+          setCreating(false);
+          return;
+        }
         const made = await createDraft(companionsApi.create, name);
         if (made) {
           router.push(`/dashboard/agents/characters/${made.id}`);

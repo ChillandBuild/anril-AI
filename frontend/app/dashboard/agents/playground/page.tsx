@@ -9,7 +9,7 @@ import { PlaygroundModes, PlaygroundSetupsView, useSetups } from "@/components/a
 import { AddMemoriesMode, SearchMemoriesMode } from "@/components/agents/PlaygroundMemoryModes";
 import { FALLBACK_DEFAULTS } from "@/components/agents/playground";
 import { CARD, ErrorNote, LoadingRows } from "@/components/agents/ui";
-import { settingsScreenOn } from "@/lib/settingsScreen";
+import { useSettingsScreen } from "@/lib/settingsScreen";
 
 /**
  * Chat with a character exactly as website visitors will get it, with a small closed "Advanced"
@@ -27,6 +27,7 @@ function readTech(): boolean {
 }
 
 export default function PlaygroundPage() {
+  const settingsScreen = useSettingsScreen();
   const { characters, selected, select, replace, error } = useCharacters();
   const { store, snap } = useSetups(selected?.id ?? null);
   const status = snap?.status ?? "loading";
@@ -84,7 +85,7 @@ export default function PlaygroundPage() {
                   characters={characters}
                   onSelectCharacter={select}
                   hideModel={status !== "not_applicable"}
-                  onCharacterSaved={settingsScreenOn() ? undefined : replace}   // off (production): main's "Use for <name>"
+                  onCharacterSaved={status === "not_applicable" || (!settingsScreen && status === "ready") ? replace : undefined}
                   sources={sources}
                   live={live}
                   models={models}

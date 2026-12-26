@@ -274,8 +274,7 @@ async def lifespan(app: FastAPI):
         await pilot.stop(memory_task)
         raise
     from app.companion import release_b_bootstrap
-    # Off unless ANRIL_RELEASE_B_RUNTIME_ENABLED=1. Switched on but not fully configured: logged, and Release B
-    # stays off (its agents answer "unavailable"); the rest of the backend still starts.
+    # Start available AI & Memory infrastructure. Tenant policies control who can use it.
     release_b_bootstrap.start_or_stay_off(settings.scheduler_enabled)
     try:
         async with _mcp_running():
@@ -649,14 +648,14 @@ app.include_router(assignment_offers.router, prefix="/api/v1/assignment-offers",
 app.include_router(subscriptions.router, prefix="/api/v1/subscriptions", tags=["subscriptions"], dependencies=_auth)
 app.include_router(feedback.router, prefix="/api/v1/feedback", tags=["feedback"], dependencies=_auth)
 from app.routes import release_b_config as release_b_config_routes  # Release B AI & memory config
-# Release B screens stay hidden (404) unless their flag is on; off is the production default.
-from app.companion import release_b_bootstrap as _rb_boot
-app.include_router(release_b_config_routes.operator_ai_policy_router, prefix="/api/v1/operator", tags=["operator"],
-                   dependencies=[Depends(_rb_boot.screen_gate(_rb_boot.POLICY_UI_FLAG))])
+app.include_router(release_b_config_routes.operator_ai_policy_router, prefix="/api/v1/operator", tags=["operator"])
+app.include_router(release_b_config_routes.companion_config_access_router, prefix="/api/v1/companions",
+                   tags=["companions"], dependencies=_auth)
+_ai_memory_settings_auth = [*_auth, Depends(release_b_config_routes.require_ai_memory_settings)]
 app.include_router(release_b_config_routes.companion_config_router, prefix="/api/v1/companions", tags=["companions"],
-                   dependencies=[Depends(_rb_boot.screen_gate(_rb_boot.SETTINGS_UI_FLAG)), *_auth])
-from app.routes import config_changes as config_changes_routes; app.include_router(config_changes_routes.router, prefix="/api/v1/companions", tags=["companions"], dependencies=[Depends(_rb_boot.screen_gate(_rb_boot.SETTINGS_UI_FLAG)), *_auth])  # review, apply, history, restore
-from app.routes import playground_setups as playground_setups_routes; app.include_router(playground_setups_routes.router, prefix="/api/v1/companions", tags=["companions"], dependencies=[Depends(_rb_boot.screen_gate(_rb_boot.SETTINGS_UI_FLAG)), *_auth])  # trying other models
+                   dependencies=_ai_memory_settings_auth)
+from app.routes import config_changes as config_changes_routes; app.include_router(config_changes_routes.router, prefix="/api/v1/companions", tags=["companions"], dependencies=_ai_memory_settings_auth)  # review, apply, history, restore
+from app.routes import playground_setups as playground_setups_routes; app.include_router(playground_setups_routes.router, prefix="/api/v1/companions", tags=["companions"], dependencies=_ai_memory_settings_auth)  # trying other models
 app.include_router(companions.router, prefix="/api/v1/companions", tags=["companions"], dependencies=_auth)
 app.include_router(companion_kb.router, prefix="/api/v1/companion-kb", tags=["companion-kb"], dependencies=_auth)
 # Public companion chat API: secret key or signed user id, checked in each handler (no login).

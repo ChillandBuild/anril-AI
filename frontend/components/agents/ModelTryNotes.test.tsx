@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { ModelTryNotes } from "@/components/agents/PlaygroundChat";
 
-// Production with the new settings screen off (NEXT_PUBLIC_RELEASE_B_SETTINGS_UI_ENABLED unset) keeps main's
+// When the client settings screen is off, the app keeps
 // "Use for <name>" on an old-memory character; the "Testing only" note belongs to the new settings screen.
 const base = {
   trying: true, tried: "Gemini 3.5", own: "Gemini 3.1", name: "Maya", id: "c1",

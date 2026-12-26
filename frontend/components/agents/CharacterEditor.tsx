@@ -3,11 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Archive, GitCompareArrows, RotateCcw, Trash2 } from "lucide-react";
+import { useSettingsScreen } from "@/lib/settingsScreen";
 import { cn } from "@/lib/utils";
 import { companionKbApi, companionsApi, type ApiError, type Companion, type CompanionModel, type CompanionStatus, type KbCollection } from "@/lib/api";
 import {
   agentConfigApi,
-  isLegacyPinned,
   type AgentConfig,
   type CatalogPayload,
   type CustomerAllowedPolicy,
@@ -60,6 +60,7 @@ export function CharacterEditor({
   initialAllowedPolicy,
   initialCatalog,
 }: CharacterEditorProps) {
+  const settingsScreen = useSettingsScreen();
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
   const [tab, setTab] = useState<Tab>("persona");
@@ -124,10 +125,8 @@ export function CharacterEditor({
     loadAgentConfig();
   }, [initialAgentConfig, initialEffectiveConfig, loadAgentConfig]);
 
-  const legacyPinned = isLegacyPinned(effectiveConfig, agentConfig) && isLegacyCompanion(saved);
-  // Hidden unless this build switches it on (off in production); the backend answers 404 for it too.
-  const settingsScreen = ["1", "true"].includes(process.env.NEXT_PUBLIC_RELEASE_B_SETTINGS_UI_ENABLED ?? "");
-  const tabs = agentConfig && settingsScreen
+  const legacyPinned = settingsScreen && effectiveConfig?.mode === "legacy_pinned" && isLegacyCompanion(saved);
+  const tabs = settingsScreen && (agentConfig || legacyPinned)
     ? [...BASE_TABS, { id: "ai-config" as Tab, label: "AI & Memory Settings" }]
     : BASE_TABS;
 
@@ -272,7 +271,7 @@ export function CharacterEditor({
         })}
       </div>
 
-      {tab === "ai-config" && agentConfig && effectiveConfig ? (
+      {settingsScreen && tab === "ai-config" && agentConfig && effectiveConfig ? (
         <div role="tabpanel" id="panel-ai-config" aria-labelledby="tab-ai-config" className="space-y-4">
           <AgentConfigPanel
             key={loads}
@@ -304,6 +303,14 @@ export function CharacterEditor({
           {tab === "persona" && <PersonaTab draft={draft} set={set} errors={errors} />}
           {tab === "memory" && <MemoryTab draft={draft} set={set} errors={errors} />}
           {tab === "knowledge" && <KnowledgeTab draft={draft} set={set} errors={errors} />}
+          {tab === "ai-config" && legacyPinned && !agentConfig && (
+            <div className="space-y-2 text-sm text-ink-secondary">
+              <h2 className="font-semibold text-ink">Current AI &amp; memory settings</h2>
+              <p>Memory engine: {effectiveConfig.engine}</p>
+              <p>Reply model: {effectiveConfig.reply_model_id ?? saved.model ?? "Not available"}</p>
+              <p>This character uses its existing settings. A verified migration is required before these settings can be edited here.</p>
+            </div>
+          )}
         </div>
       )}
 
@@ -332,7 +339,7 @@ export function CharacterEditor({
       )}
 
       <MigrationPreviewDialog
-        open={migrationOpen}
+        open={legacyPinned && migrationOpen}
         agentId={saved.id}
         agentName={saved.name}
         sourceEngine={(effectiveConfig?.engine as "card" | "card_v2" | "mem0_oss" | "ninai") ?? saved.memory_engine}

@@ -5,7 +5,7 @@ import { Bug } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
 import { ClientDetailSidebar } from "./sidebar";
 import { setLeaveGuard } from "../../leave-guard";
-import { policyScreenEnabled, sectionFromUrl, type SectionType } from "./nav";
+import { sectionFromUrl, type SectionType } from "./nav";
 import { configTabFromUrl, type ConfigTab } from "./views/config/setup";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { OverviewView } from "./views/overview";
@@ -335,7 +335,7 @@ function SectionContent({ section, tenantId, overview, onReload, setError, onOpe
         />
       );
     case "ai-policy":
-      return policyScreenEnabled() ? <AgentPolicyPanel tenantId={tenantId} /> : null;
+      return <AgentPolicyPanel tenantId={tenantId} />;
     case "entitlements":
       return <EntitlementsView tenantId={tenantId} />;
     case "private-send":

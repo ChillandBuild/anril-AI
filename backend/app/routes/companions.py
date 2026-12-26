@@ -69,7 +69,8 @@ def _allowed_writers(policy) -> list[dict]:
     """The memory writers this business may pick: allowed by its policy, able to write, not blocked."""
     found = [catalog.find_model(m) for m in (policy.allowed_writer_models if policy else ())]
     return [{"model_id": e.model_id, "display_name": e.display_name}
-            for e in found if e is not None and e.can_write and e.verification_status != "blocked"]
+            for e in found if e is not None and e.can_write and e.verification_status != "blocked"
+            and e.lifecycle_status != "disabled"]
 
 
 def _checked_picks(policy, payload: CompanionCreate) -> dict:
@@ -95,7 +96,8 @@ def _checked_picks(policy, payload: CompanionCreate) -> dict:
         refuse("memory_writer_not_allowed",
                "That memory writer isn't available for your business. Choose another one.")
     entry = catalog.find_model(reply)
-    if reply not in policy.allowed_reply_models or entry is None or entry.verification_status == "blocked":
+    if (reply not in policy.allowed_reply_models or entry is None or not entry.can_reply
+            or entry.verification_status == "blocked" or entry.lifecycle_status == "disabled"):
         refuse("reply_model_required", "That reply model isn't available for your business. Choose another one.")
     return {"engine": engine_id, "writer_model_id": writer, "reply_model_id": reply}
 
@@ -121,20 +123,33 @@ async def create_companion(payload: CompanionCreate, ctx: dict = Depends(require
     from app.companion.agent_config import (
         Actor,
         ConfigError,
+        ConflictError,
         PermissionDeniedError,
-        release_b_defaults_enabled,
         should_initialize_release_b_for_new_agent,
     )
+    from app.companion import release_b_bootstrap
 
     cfg_store = _release_b_config_store()
-    if cfg_store is None and release_b_defaults_enabled():
-        raise HTTPException(status_code=503, detail="New character settings storage is not configured.")
-    # A business on the new memory system (rollout flag, or its policy opted in) picks its engine, memory
-    # writer and reply model. All three are checked before the character exists. Never fall back to Card V1.
     policy = cfg_store.get_policy_internal(tenant_id) if cfg_store is not None else None
     picks = None
     if should_initialize_release_b_for_new_agent(policy):
+        if not policy.settings_enabled:
+            raise HTTPException(status_code=409, detail={
+                "code": "new_character_settings_unavailable",
+                "message": "AI & Memory Settings must be available before creating this character.",
+            })
+        svc = release_b_bootstrap.services()
+        if svc is None or tenant_id not in svc.pilot:
+            raise HTTPException(status_code=503, detail={
+                "code": "runtime_unavailable",
+                "message": "Live AI & Memory must be available before creating this character.",
+            })
         picks = _checked_picks(policy, payload)
+    elif any((payload.memory_engine_id, payload.reply_model_id, payload.memory_writer_model_id)):
+        raise HTTPException(status_code=409, detail={
+            "code": "new_character_settings_unavailable",
+            "message": "New AI & Memory settings are unavailable for this client. Reload before creating a character.",
+        })
     settings = payload.settings()
     try:
         row = await store.create_companion(tenant_id, settings)
@@ -157,12 +172,15 @@ async def create_companion(payload: CompanionCreate, ctx: dict = Depends(require
                 actor,
                 overrides=picks,
                 language=payload.language,
+                expected_policy_version=policy.policy_version,
             )
             eff = cfg_store.resolve_effective(tenant_id, str(row["id"]), actor=actor, legacy_companion=row)
             row = {**row, "release_b_config": rb_cfg.to_dict(), "release_b_effective": eff.to_dict()}
         except Exception as exc:
             # Never leave a half-created agent: it would silently run on Card V1.
             await _undo_new_character(cfg_store, tenant_id, str(row["id"]))
+            if isinstance(exc, ConflictError):
+                raise HTTPException(status_code=409, detail=str(exc)) from None
             if isinstance(exc, (ConfigError, PermissionDeniedError, ValueError)):
                 raise HTTPException(
                     status_code=422,

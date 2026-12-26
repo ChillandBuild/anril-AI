@@ -8,7 +8,7 @@ import { byCharacter, cycleBars, meter, rupees, shortDate } from "@/components/a
 import { CARD, ErrorNote, LoadingRows } from "@/components/agents/ui";
 import { UsageDiagnostics } from "@/components/agents/UsageDiagnostics";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
-import { hasMeasuredDiagnostics, settingsScreenOn } from "@/lib/settingsScreen";
+import { hasMeasuredDiagnostics, useSettingsScreen } from "@/lib/settingsScreen";
 
 const TONE_BAR = { ok: "bg-primary", near: "bg-warning", over: "bg-danger" } as const;
 const TONE_TEXT = { ok: "text-ink-secondary", near: "text-warning", over: "text-danger" } as const;
@@ -24,6 +24,7 @@ const ANALYTICS_DAY_OPTIONS = [7, 30, 90] as const;
 
 /** This cycle's agent replies against the plan, plus full-window Connected API analytics & latency. */
 export default function AgentUsagePage() {
+  const settingsScreen = useSettingsScreen();
   const [usage, setUsage] = useState<AgentUsage | null>(null);
   const [calls30d, setCalls30d] = useState<CompanionRequestLog | null>(null);
   const [analytics, setAnalytics] = useState<AgentAnalytics | null>(null);
@@ -339,7 +340,7 @@ export default function AgentUsagePage() {
         {usage.capped && <p className="mt-2 text-xs text-ink-muted">The chart shows the latest 20,000 replies.</p>}
       </section>
 
-      {settingsScreenOn() && (
+      {settingsScreen && (
       <section className={CARD} aria-labelledby="writer-compare-title">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="writer-compare-title" className="text-sm font-semibold text-ink">Writer comparison</h3>

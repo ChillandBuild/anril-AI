@@ -61,6 +61,8 @@ describe("a client with no saved policy", () => {
     expect([draft.allowed_reply_models, draft.allowed_writer_models, draft.allowed_engines, draft.allowed_presets])
       .toEqual([[], [], [], []]);
     expect(draft.provider_routes.embedding).toBeTruthy();
+    expect(draft.settings_enabled).toBe(false);
+    expect(draft.runtime_enabled).toBe(false);
   });
 
   it("says which empty lists stop agents being created", () => {

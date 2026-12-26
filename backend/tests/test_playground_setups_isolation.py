@@ -192,14 +192,19 @@ def test_with_the_settings_screens_switched_off_the_routes_answer_404(world, mon
     from fastapi.testclient import TestClient
 
     from app.main import app, get_current_user
-    from app.routes import playground_setups as routes
+    from app.routes import playground_setups as routes, release_b_config
     monkeypatch.setitem(app.dependency_overrides, routes.require_companions_manage, lambda: dict(world.ctx))
+    monkeypatch.setitem(app.dependency_overrides, release_b_config.require_companions_manage, lambda: dict(world.ctx))
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: {"id": "owner-a"})
-    monkeypatch.delenv(boot.SETTINGS_UI_FLAG, raising=False)
     url = f"/api/v1/companions/{uuid.UUID(world.cid)}/playground-setups"
     client = TestClient(app)
     assert client.get(url).status_code == 404
-    monkeypatch.setenv(boot.SETTINGS_UI_FLAG, "1")
+    from dataclasses import replace
+
+    from app.companion.agent_config import Actor
+
+    current = world.svc.config_store.get_policy_internal(world.ctx["tenant_id"])
+    world.svc.config_store.put_policy(replace(current, settings_enabled=True), Actor("operator", "system_admin"))
     assert client.get(url).status_code == 200
     assert len(routes.router.routes) == 10 and all(
         routes.require_companions_manage in [d.call for d in r.dependant.dependencies] for r in routes.router.routes)

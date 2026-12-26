@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  OPERATOR_NAV_GROUPS, VALID_SECTIONS, groupStartsOpen, policyScreenEnabled, sectionFromUrl, visibleOperatorNavGroups,
+  OPERATOR_NAV_GROUPS, VALID_SECTIONS, groupStartsOpen, sectionFromUrl, visibleOperatorNavGroups,
 } from "./nav";
 
 // Every section address that worked before the sidebar was grouped. Saved links and alert links use them.
@@ -44,18 +44,9 @@ describe("client sidebar groups", () => {
   });
 });
 
-describe("AI & Memory Policy screen flag", () => {
-  it("is hidden from the sidebar and its address with the flag off (the production default)", () => {
-    expect(policyScreenEnabled(undefined)).toBe(false);
-    const keys = visibleOperatorNavGroups(false).flatMap((g) => g.items.map((i) => i.key));
-    expect(keys).not.toContain("ai-policy");
-    expect(keys).toHaveLength(OLD_OPERATOR_KEYS.length + 1);   // every other admin page still there
-    expect(sectionFromUrl("ai-policy", false)).toBe("overview");
-  });
-
-  it("appears when the build switches it on", () => {
-    expect(policyScreenEnabled("1")).toBe(true);
-    expect(visibleOperatorNavGroups(true).flatMap((g) => g.items.map((i) => i.key))).toContain("ai-policy");
-    expect(sectionFromUrl("ai-policy", true)).toBe("ai-policy");
+describe("AI & Memory Policy", () => {
+  it("is available in navigation and by address", () => {
+    expect(visibleOperatorNavGroups().flatMap((g) => g.items.map((i) => i.key))).toContain("ai-policy");
+    expect(sectionFromUrl("ai-policy")).toBe("ai-policy");
   });
 });

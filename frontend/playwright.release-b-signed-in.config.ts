@@ -49,8 +49,6 @@ export default defineConfig({
         NEXT_PUBLIC_API_URL: API,
         NEXT_PUBLIC_SUPABASE_URL: AUTH,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "e2e-anon",
-        NEXT_PUBLIC_RELEASE_B_POLICY_UI_ENABLED: "1",
-        NEXT_PUBLIC_RELEASE_B_SETTINGS_UI_ENABLED: "1",
       },
     },
   ],

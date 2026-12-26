@@ -4,7 +4,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { companionsApi, type CompanionMemoryScope } from "@/lib/api";
 import { BTN_PRIMARY, CARD, ErrorNote, LoadingRows } from "@/components/agents/ui";
-import { settingsScreenOn } from "@/lib/settingsScreen";
+import { useSettingsScreen } from "@/lib/settingsScreen";
 
 const OPTIONS: { value: CompanionMemoryScope; title: string; example: string }[] = [
   {
@@ -20,6 +20,7 @@ const OPTIONS: { value: CompanionMemoryScope; title: string; example: string }[]
 ];
 
 export default function AgentsSettingsPage() {
+  const settingsScreen = useSettingsScreen();
   const [scope, setScope] = useState<CompanionMemoryScope | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -95,7 +96,7 @@ export default function AgentsSettingsPage() {
             <p aria-live="polite" className="text-xs text-ink-muted">{saving ? "Saving…" : saved ? "Saved" : ""}</p>
           </section>
 
-          {settingsScreenOn() && (
+          {settingsScreen && (
           <section className={cn(CARD, "flex flex-wrap items-center justify-between gap-3")} aria-labelledby="character-memory-link">
             <div>
               <h2 id="character-memory-link" className="text-sm font-semibold text-ink">Character memory</h2>

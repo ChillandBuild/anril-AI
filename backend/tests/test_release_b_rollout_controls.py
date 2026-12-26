@@ -23,7 +23,7 @@ from app.companion.agent_config import (
     UNITS_PER_USD,
     should_initialize_release_b_for_new_agent,
 )
-from app.companion import config_catalog as catalog
+from app.companion import config_catalog as catalog, release_b_bootstrap
 from app.routes import companions, release_b_config
 
 ADMIN = Actor(user_id="admin-1", role="system_admin")
@@ -103,8 +103,8 @@ def test_should_initialize_release_b_helper_truth_table(monkeypatch):
     assert should_initialize_release_b_for_new_agent(_policy(release_b_rollout_enabled=True)) is True
 
     monkeypatch.setenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", "1")
-    assert should_initialize_release_b_for_new_agent(None) is True
-    assert should_initialize_release_b_for_new_agent(_policy(release_b_rollout_enabled=False)) is True
+    assert should_initialize_release_b_for_new_agent(None) is False
+    assert should_initialize_release_b_for_new_agent(_policy(release_b_rollout_enabled=False)) is False
     assert should_initialize_release_b_for_new_agent(_policy(release_b_rollout_enabled=True)) is True
 
 
@@ -130,9 +130,9 @@ def test_unapproved_tenant_with_policy_does_not_activate_release_b(monkeypatch):
 
 
 def test_approved_tenant_with_opt_in_saves_the_three_picks(monkeypatch):
-    monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
+    monkeypatch.setattr(release_b_bootstrap, "services", lambda: SimpleNamespace(pilot={"tenant-a"}))
     cfg_store = AgentConfigStore()
-    cfg_store.put_policy(_policy(release_b_rollout_enabled=True), ADMIN)
+    cfg_store.put_policy(_policy(release_b_rollout_enabled=True, settings_enabled=True, runtime_enabled=True), ADMIN)
     _seed_creds(cfg_store)
     client = _make_app(cfg_store)
 
@@ -157,7 +157,7 @@ def test_approved_tenant_with_opt_in_saves_the_three_picks(monkeypatch):
     assert cfg.writer_model_id == "openai/gpt-6-luna"
 
 
-def test_global_rollout_flag_on_needs_the_picks_even_without_tenant_opt_in(monkeypatch):
+def test_old_global_rollout_flag_does_not_activate_unapproved_tenants(monkeypatch):
     monkeypatch.setenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", "1")
     cfg_store = AgentConfigStore()
     cfg_store.put_policy(_policy(release_b_rollout_enabled=False), ADMIN)
@@ -167,26 +167,24 @@ def test_global_rollout_flag_on_needs_the_picks_even_without_tenant_opt_in(monke
     with (
         patch.object(companions, "_check_tag", new=AsyncMock(return_value=None)),
         patch.object(companions, "_check_collection", new=AsyncMock(return_value=None)),
-        patch.object(companions.store, "create_companion", new=AsyncMock(return_value=fake_row)),
+        patch.object(companions.store, "create_companion", new=AsyncMock(return_value=fake_row)) as create,
     ):
-        unpicked = client.post("/api/v1/companions", json={"name": "Flagged Helper"})
-        assert unpicked.status_code == 422 and unpicked.json()["detail"]["code"] == "memory_engine_required"
-        res = client.post("/api/v1/companions", json={"name": "Flagged Helper", **_PICKS})
+        stale = client.post("/api/v1/companions", json={"name": "Flagged Helper", **_PICKS})
+        assert stale.status_code == 409
+        create.assert_not_awaited()
+        res = client.post("/api/v1/companions", json={"name": "Flagged Helper"})
 
     assert res.status_code == 201
     cfg = cfg_store.get_agent_config_internal("tenant-a", fake_row["id"])
-    assert cfg is not None
-    assert cfg.engine == "mem0_oss"
-    assert cfg.memory_enabled is True
-    assert (cfg.engine, cfg.reply_model_id, cfg.writer_model_id) == tuple(_STORE_PICKS.values())
+    assert cfg is None
 
 
 def test_legacy_policy_json_without_rollout_flag_defaults_to_false(monkeypatch):
     monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
     cfg_store = AgentConfigStore()
     legacy_payload = _policy().to_dict()
-    legacy_payload.pop("release_b_rollout_enabled")
-    assert "release_b_rollout_enabled" not in legacy_payload
+    for field in ("release_b_rollout_enabled", "settings_enabled", "runtime_enabled"):
+        legacy_payload.pop(field)
 
     with cfg_store._tx() as conn:
         conn.execute(
@@ -197,6 +195,8 @@ def test_legacy_policy_json_without_rollout_flag_defaults_to_false(monkeypatch):
     loaded = cfg_store.get_policy_internal("tenant-a")
     assert loaded is not None
     assert loaded.release_b_rollout_enabled is False
+    assert loaded.settings_enabled is False
+    assert loaded.runtime_enabled is None
     assert should_initialize_release_b_for_new_agent(loaded) is False
 
 
@@ -337,7 +337,7 @@ def test_verified_rollback_can_restore_card_while_normal_switch_is_blocked():
 
 def _ready_store(**over) -> AgentConfigStore:
     cfg_store = AgentConfigStore()
-    cfg_store.put_policy(_policy(release_b_rollout_enabled=True, **over), ADMIN)
+    cfg_store.put_policy(_policy(release_b_rollout_enabled=True, settings_enabled=True, runtime_enabled=True, **over), ADMIN)
     _seed_creds(cfg_store)
     return cfg_store
 
@@ -350,6 +350,7 @@ def _create_character(cfg_store: AgentConfigStore, body: dict, agent_id: str = "
         patch.object(companions, "_check_collection", new=AsyncMock(return_value=None)),
         patch.object(companions.store, "create_companion", new=create),
         patch.object(companions.store, "delete_companion", new=delete),
+        patch.object(release_b_bootstrap, "services", return_value=SimpleNamespace(pilot={"tenant-a"})),
     ):
         res = _make_app(cfg_store).post("/api/v1/companions", json={"name": "Meera", **body})
     return res, create, delete
@@ -389,7 +390,7 @@ def test_allowed_writers_leaves_out_blocked_and_reply_only_models():
 
 @pytest.mark.parametrize("method, error, status", [
     ("create_agent_config", RuntimeError("database went away"), 503),
-    ("create_agent_config", ConflictError("Agent configuration already exists"), 503),
+    ("create_agent_config", ConflictError("Agent configuration already exists"), 409),
     ("resolve_effective", RuntimeError("database went away"), 503),
     ("resolve_effective", ConfigError("bad saved settings"), 422),
 ])

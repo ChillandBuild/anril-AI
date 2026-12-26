@@ -25,7 +25,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import SecretStr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 
 from app.companion import config_catalog as catalog
 from app.companion import store as companion_store
@@ -64,6 +64,7 @@ logger = logging.getLogger(__name__)
 require_companions_manage = require_permission("companions.manage")
 
 companion_config_router = APIRouter()
+companion_config_access_router = APIRouter()
 operator_ai_policy_router = APIRouter(dependencies=[Depends(get_system_admin)])
 
 # Shared durable stores (defaults to in-memory ONLY outside production unless DB paths are set).
@@ -154,6 +155,27 @@ def set_migration_service_for_tests(service: MigrationService | None) -> None:
         _migration_service_instance = service
 
 
+def _settings_enabled(tenant_id: str) -> bool:
+    try:
+        policy = get_config_store().get_policy_internal(tenant_id)
+    except HTTPException:
+        return False
+    except Exception as exc:
+        logger.warning("AI & Memory settings access check failed: %s", type(exc).__name__)
+        return False
+    return policy is not None and policy.settings_enabled
+
+
+def require_ai_memory_settings(ctx: dict = Depends(require_companions_manage)) -> None:
+    if not _settings_enabled(ctx["tenant_id"]):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+@companion_config_access_router.get("/config/access")
+def get_settings_access(ctx: dict = Depends(require_companions_manage)) -> dict[str, bool]:
+    return {"settings_enabled": _settings_enabled(ctx["tenant_id"])}
+
+
 def _tenant_actor(ctx: dict) -> Actor:
     role_raw = str(ctx.get("role") or "tenant_member")
     role: Literal["system_admin", "tenant_owner", "tenant_member"] = (
@@ -204,6 +226,7 @@ def _filter_catalog_for_policy(
             "presets": [p for p in full["presets"] if p["id"] == "balanced"],
             "engines": [e for e in full["engines"] if not e["new_agent_allowed"]],
             "policy_configured": False,
+            "release_b_rollout_enabled": False,
             "allowed_reply_models": [],
             "allowed_writer_models": [],
             "provider_credentials": {},
@@ -253,6 +276,7 @@ def _filter_catalog_for_policy(
         "presets": [p for p in full["presets"] if p["id"] in allowed_p or p["id"] == "custom"],
         "engines": [e for e in full["engines"] if e["id"] in allowed_e or not e["new_agent_allowed"]],
         "policy_configured": True,
+        "release_b_rollout_enabled": policy.release_b_rollout_enabled,
         "allowed_reply_models": allowed_reply_models,
         "allowed_writer_models": allowed_writer_models,
         "provider_credentials": provider_credentials,
@@ -440,6 +464,8 @@ class ClientPolicyPutIn(BaseModel):
     allow_retention_edit: bool = False
     allow_unverified_models: bool = False
     release_b_rollout_enabled: bool | None = None
+    settings_enabled: StrictBool | None = None
+    runtime_enabled: StrictBool | None = None
     provider_routes: dict[str, str] = Field(
         default_factory=lambda: {
             "google": "google_byok",
@@ -447,9 +473,9 @@ class ClientPolicyPutIn(BaseModel):
             "embedding": catalog.FIXED_EMBEDDING_DEFAULT_ROUTE,
         }
     )
-    default_funding_source: Literal["anril_managed", "customer_byok"] = "anril_managed"
-    credit_fallback_enabled: bool = False
-    credit_fallback_sources: list[Literal["anril_managed", "customer_byok"]] = Field(default_factory=list)
+    default_funding_source: Literal["anril_managed", "customer_byok"] | None = None
+    credit_fallback_enabled: bool | None = None
+    credit_fallback_sources: list[Literal["anril_managed", "customer_byok"]] | None = None
     daily_limit_usd_pico: int | None = Field(default=None, ge=0)
     monthly_limit_usd_pico: int | None = Field(default=None, ge=0)
     emergency_allowance_usd_pico: int = Field(default=0, ge=0)
@@ -470,7 +496,7 @@ class ClientPolicyPutIn(BaseModel):
 
 class CredentialRefCreateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    owner_type: Literal["anril_managed", "customer_byok"]
+    owner_type: Literal["anril_managed"]
     provider: Literal["openrouter", "google", "anthropic"]
     route_id: Literal["openrouter", "openrouter_standard", "google_byok", "anthropic_byok", "direct_google", "direct_anthropic"]
     secret_ref: str = Field(min_length=1, max_length=256)
@@ -482,7 +508,7 @@ class CredentialRefCreateIn(BaseModel):
 class CredentialKeyIn(BaseModel):
     """A provider key typed by an Anril admin. It is encrypted on arrival and never returned or logged."""
     model_config = ConfigDict(extra="forbid")
-    owner_type: Literal["anril_managed", "customer_byok"]
+    owner_type: Literal["anril_managed"]
     provider: Literal["openrouter", "google", "anthropic"]
     route_id: Literal["openrouter", "openrouter_standard", "google_byok", "anthropic_byok", "direct_google", "direct_anthropic"]
     api_key: SecretStr = Field(min_length=8, max_length=512)
@@ -529,7 +555,7 @@ def _assist_writer_call(
     """
     import hashlib
     import json
-    from app.companion import memory_assist, release_b_runtime
+    from app.companion import memory_assist, release_b_bootstrap, release_b_runtime
     from app.companion.agent_config import UNITS_PER_USD
     from app.companion.gateway.interface import (
         GatewayError,
@@ -541,7 +567,8 @@ def _assist_writer_call(
     from app.companion.release_b_engines.provider_calls import reservation_bound_pico
 
     runtime = release_b_runtime.get_runtime()
-    if runtime is None or not hasattr(runtime, "gateway") or runtime.gateway is None:
+    svc = release_b_bootstrap.services()
+    if runtime is None or runtime.gateway is None or svc is None or tenant_id not in svc.pilot:
         raise memory_assist.AssistUnavailableError(
             "assist_unavailable",
             "AI suggestions require the managed AI gateway to be enabled. You can still write rules manually.",
@@ -1059,9 +1086,64 @@ async def get_operator_catalog():
 async def get_client_policy(tenant_id: str, admin: dict = Depends(get_system_admin)):
     cfg_store = get_config_store()
     policy = cfg_store.get_policy(tenant_id, _admin_actor(admin))
-    if policy is None:
-        return ClientPolicy(tenant_id=tenant_id, policy_version=1).to_dict() | {"configured": False}
-    return policy.to_dict() | {"configured": True}
+    return _policy_response(tenant_id, policy)
+
+
+def _runtime_requested(tenant_id: str, policy: ClientPolicy | None) -> bool:
+    from app.companion import release_b_bootstrap as boot
+
+    if policy is not None and policy.runtime_enabled is not None:
+        return policy.runtime_enabled
+    try:
+        return tenant_id in boot.pilot_tenants()
+    except (ValueError, boot.ReleaseBStartupError):
+        return False
+
+
+def _policy_response(tenant_id: str, policy: ClientPolicy | None) -> dict:
+    return (policy or ClientPolicy(tenant_id=tenant_id)).to_dict() | {
+        "configured": policy is not None,
+        "runtime_enabled": _runtime_requested(tenant_id, policy),
+    }
+
+
+def _check_rollout_choices(policy: ClientPolicy, creds: list[CredentialRef]) -> None:
+    from app.companion.release_b_engines.provider_calls import ProviderCallBlocked, reservation_bound_pico
+
+    payload = _filter_catalog_for_policy(policy, creds)
+    def has_selectable_model(role: Literal["reply", "writer"]) -> bool:
+        allowed = set(payload[f"allowed_{role}_models"])
+        for model in payload["models"]:
+            model_id = model["model_id"]
+            if (model_id not in allowed or not model["credential_available"]
+                    or model["lifecycle_status"] == "disabled"):
+                continue
+            try:
+                reservation_bound_pico(model_id, role=role, input_text="", max_output_tokens=1)
+            except ProviderCallBlocked:
+                continue
+            return True
+        return False
+
+    has_engine = any(engine["new_agent_allowed"] for engine in payload["engines"])
+    if not (has_engine and has_selectable_model("reply") and has_selectable_model("writer")):
+        raise HTTPException(status_code=409, detail={
+            "code": "new_character_choices_required",
+            "message": "Allow a memory engine and at least one reply model and memory writer with active credentials and pricing.",
+        })
+
+    embedding_ready, _, _ = _has_active_credential(
+        creds,
+        route_id=policy.provider_routes.get("embedding", catalog.FIXED_EMBEDDING_DEFAULT_ROUTE),
+        funding_source=policy.default_funding_source,
+        fallback_enabled=policy.credit_fallback_enabled,
+        fallback_sources=policy.credit_fallback_sources,
+    )
+    if not embedding_ready or catalog.embedding_usd_per_1m() is None:
+        raise HTTPException(status_code=409, detail={
+            "code": "new_character_embedding_required",
+            "message": "New characters need active embedding credentials and configured embedding pricing.",
+        })
 
 
 @operator_ai_policy_router.put("/clients/{tenant_id}/ai-policy")
@@ -1070,6 +1152,8 @@ async def put_client_policy(
     payload: ClientPolicyPutIn,
     admin: dict = Depends(get_system_admin),
 ):
+    from app.companion import release_b_bootstrap as boot
+
     if payload.allow_sharing:
         # Cross-agent sharing is not wired into the running Release B memory engines yet: allowing it would
         # save a setting that changes nothing. Refused until it is (see Release-B-Final-Go-No-Go.md).
@@ -1077,13 +1161,47 @@ async def put_client_policy(
             "code": "sharing_not_available",
             "message": "Sharing memory between agents isn't available in this release yet."})
     cfg_store = get_config_store()
-    # M1 fix: preserve existing rollout opt-in when omitted by older Operator UI clients.
-    existing_policy = cfg_store.get_policy_internal(tenant_id)
-    rollout_enabled = (
-        payload.release_b_rollout_enabled
-        if payload.release_b_rollout_enabled is not None
-        else (existing_policy.release_b_rollout_enabled if existing_policy is not None else False)
+    existing = cfg_store.get_policy_internal(tenant_id) or ClientPolicy(tenant_id=tenant_id)
+    choices = payload.model_dump(exclude_none=True, include={
+        "default_funding_source", "credit_fallback_enabled", "credit_fallback_sources",
+        "settings_enabled", "runtime_enabled", "release_b_rollout_enabled",
+    })
+    funding_source = choices.get("default_funding_source", existing.default_funding_source)
+    fallback_enabled = choices.get("credit_fallback_enabled", existing.credit_fallback_enabled)
+    fallback_sources = tuple(choices.get("credit_fallback_sources", existing.credit_fallback_sources))
+    adding_customer_funding = (
+        funding_source == "customer_byok" and existing.default_funding_source != "customer_byok"
     )
+    adding_customer_fallback = "customer_byok" in fallback_sources and (
+        "customer_byok" not in existing.credit_fallback_sources
+        or (fallback_enabled and not existing.credit_fallback_enabled)
+    )
+    if adding_customer_funding or adding_customer_fallback:
+        raise HTTPException(status_code=409, detail={
+            "code": "customer_funding_unavailable",
+            "message": "New AI funding must use Anril-managed credentials.",
+        })
+    runtime_before = _runtime_requested(tenant_id, existing)
+    runtime_requested = choices.get("runtime_enabled", runtime_before)
+    settings_enabled = choices.get("settings_enabled", existing.settings_enabled)
+    rollout_enabled = choices.get("release_b_rollout_enabled", existing.release_b_rollout_enabled)
+    if runtime_requested and not runtime_before and boot.services() is None:
+        raise HTTPException(status_code=409, detail={
+            "code": "runtime_unavailable",
+            "message": "Live AI & Memory needs a running memory service before it can be enabled.",
+        })
+    enabling_rollout = rollout_enabled and not existing.release_b_rollout_enabled
+    disabling_prerequisite = (
+        (existing.settings_enabled and not settings_enabled) or (runtime_before and not runtime_requested)
+    )
+    if rollout_enabled and (enabling_rollout or disabling_prerequisite) and (
+        not settings_enabled or not runtime_requested or boot.services() is None
+    ):
+        raise HTTPException(status_code=409, detail={
+            "code": "new_character_settings_unavailable",
+            "message": "Enable AI & Memory Settings and live AI & Memory before opting in new characters.",
+        })
+    runtime_override = existing.runtime_enabled if runtime_requested == runtime_before else runtime_requested
     try:
         policy = ClientPolicy(
             tenant_id=tenant_id,
@@ -1100,10 +1218,12 @@ async def put_client_policy(
             allow_retention_edit=payload.allow_retention_edit,
             allow_unverified_models=payload.allow_unverified_models,
             release_b_rollout_enabled=rollout_enabled,
+            settings_enabled=settings_enabled,
+            runtime_enabled=runtime_override,
             provider_routes=dict(payload.provider_routes),  # type: ignore[arg-type]
-            default_funding_source=payload.default_funding_source,
-            credit_fallback_enabled=payload.credit_fallback_enabled,
-            credit_fallback_sources=tuple(payload.credit_fallback_sources),
+            default_funding_source=funding_source,
+            credit_fallback_enabled=fallback_enabled,
+            credit_fallback_sources=fallback_sources,
             daily_limit_usd_pico=payload.daily_limit_usd_pico,
             monthly_limit_usd_pico=payload.monthly_limit_usd_pico,
             emergency_allowance_usd_pico=payload.emergency_allowance_usd_pico,
@@ -1113,12 +1233,23 @@ async def put_client_policy(
             max_retention_memory_days=payload.max_retention_memory_days,
             max_retention_chat_days=payload.max_retention_chat_days,
         )
+        readiness_fields = (
+            "allowed_engines", "allowed_reply_models", "allowed_writer_models", "provider_routes",
+            "default_funding_source", "credit_fallback_enabled", "credit_fallback_sources",
+        )
+        if rollout_enabled and (enabling_rollout or any(
+            getattr(policy, name) != getattr(existing, name) for name in readiness_fields
+        )):
+            policy.validate()
+            _check_rollout_choices(policy, cfg_store.list_credential_refs_internal(tenant_id))
         saved = cfg_store.put_policy(
             policy, _admin_actor(admin), expected_version=payload.expected_version
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _handle_store_error(exc) from None
-    return saved.to_dict() | {"configured": True}
+    return _policy_response(tenant_id, saved)
 
 
 @operator_ai_policy_router.get("/clients/{tenant_id}/ai-policy/credentials")

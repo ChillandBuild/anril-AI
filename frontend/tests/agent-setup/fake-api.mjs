@@ -266,7 +266,7 @@ function createCompanion(body) {
 
 const TENANT = "aaaaaaaa-0000-4000-8000-000000000001";
 const POLICY = {
-  tenant_id: TENANT, policy_version: 2, configured: true,
+  tenant_id: TENANT, policy_version: 2, configured: true, settings_enabled: true, runtime_enabled: true, release_b_rollout_enabled: true,
   allowed_reply_models: ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash"], allowed_writer_models: ["openai/gpt-6-luna"],
   allowed_engines: ["mem0_oss"], allowed_presets: ["custom"], allow_advanced_timing: false, allow_specialised_writers: false,
   allow_small_talk: false, allow_fallbacks: true, allow_sharing: false, allow_retention_edit: false, allow_unverified_models: false,
@@ -307,7 +307,8 @@ function route(method, path, query, body) {
     if (method === "POST") return createCompanion(body);
     return ok({ companions: query.get("archived") === "true" ? [] : S.characters });
   }
-  if (path === `${base}/config/catalog`) return ok(CATALOG);
+  if (path === `${base}/config/access`) return ok({ settings_enabled: true });
+  if (path === `${base}/config/catalog`) return ok({ ...CATALOG, release_b_rollout_enabled: true });
   if (path === `${base}/config/model-comparison`) {
     return ok({
       models: (CATALOG.models || []).map((m) => ({

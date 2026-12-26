@@ -1,6 +1,6 @@
 """Release B start-up and shut-down: builds the real runtime the chat engine uses.
 
-Off unless ANRIL_RELEASE_B_RUNTIME_ENABLED=1. When on, every part is real and durable: settings, spending
+When infrastructure is provisioned, every part is real and durable: settings, spending
 ledger (limits synced from the saved policy), credentials, forgetting, pause windows, the memory
 job queue, and the real engine (Mem0 OSS Native). A missing part stops start-up: Release B is
 never half-running. Agents without Release B settings keep their legacy engine untouched.
@@ -9,15 +9,15 @@ Where the data lives: in Postgres (schema release_b, over DATABASE_URL), never o
 deploy loses nothing and two server instances can run together. Production REQUIRES Postgres: it refuses to start
 when DATABASE_URL is unset, the release_b schema or a component version is missing, or the connection does not run
 as the non-owner NOBYPASSRLS role release_b_runtime. It never falls back to a local file. A person applies the
-DRAFT_release_b_postgres_*.sql migrations first (see docs/release-b-postgres.md).
+DRAFT_release_b_postgres_*.sql migrations first (see docs/agents/ai-memory-access.md).
 
 Environment (names only; values never logged):
-  ANRIL_RELEASE_B_RUNTIME_ENABLED=1      turn the runtime on (default off)
+  ANRIL_RELEASE_B_RUNTIME_ENABLED=1      provision worker services once, 0 is an emergency stop
   DATABASE_URL                           the Postgres every Release B store uses (required in production)
-  ANRIL_RELEASE_B_PILOT_TENANTS          JSON list of tenant ids allowed to run Release B (empty = none)
+  ANRIL_RELEASE_B_PILOT_TENANTS          legacy allowlist until a client policy explicitly overrides it
   ANRIL_RELEASE_B_SECRET_KEY             32-byte base64 key that encrypts saved provider keys
   ANRIL_RELEASE_B_EMBED_USD_PER_1M       embedding price used for reservations (no price = no embeddings)
-  ANRIL_RELEASE_B_STORAGE=postgres       local development only: use Postgres (DATABASE_URL) instead of local files
+  ANRIL_RELEASE_B_STORAGE=postgres       keep storage accessible even when workers are stopped
 Local development and offline tests only (refused in production; SQLite files and a local Mem0 folder):
   ANRIL_RELEASE_B_DATA_DIR               directory for every local Release B file
   ANRIL_RELEASE_B_CONFIG_DB, ANRIL_RELEASE_B_MIGRATION_DB   local settings / migration journal files
@@ -54,26 +54,20 @@ class ReleaseBStartupError(RuntimeError):
 
 
 def runtime_enabled() -> bool:
-    return os.getenv(RUNTIME_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+    """Process-level worker provisioning. Storage alone must never start recovery or jobs.
+
+    This grants no client access. The operator controls each client's access via RuntimeAccess.
+    """
+    return _on(RUNTIME_FLAG)
 
 
+# Old deployments with these flags may have saved settings. Never use them to grant access.
 POLICY_UI_FLAG = "ANRIL_RELEASE_B_POLICY_UI_ENABLED"       # Operator Console: AI & Memory Policy
 SETTINGS_UI_FLAG = "ANRIL_RELEASE_B_SETTINGS_UI_ENABLED"   # customer dashboard: AI & Memory Settings
 
 
 def _on(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def screen_gate(flag: str):
-    """A route dependency: with the screen's flag off (the production default) its API answers 404, as if
-    it did not exist, so a hidden screen cannot be driven by calling the API directly either."""
-    from fastapi import HTTPException
-
-    async def _gate() -> None:
-        if not _on(flag):
-            raise HTTPException(status_code=404, detail="Not Found")
-    return _gate
 
 
 def is_production() -> bool:
@@ -126,6 +120,21 @@ def pilot_tenants() -> frozenset[str]:
     return frozenset(value)
 
 
+@dataclass(frozen=True)
+class RuntimeAccess:
+    """Shared by the chat and migration paths. Never cache an operator decision across requests."""
+    store: Any
+    legacy: frozenset[str]
+
+    def __contains__(self, tenant_id: object) -> bool:
+        if not isinstance(tenant_id, str) or not tenant_id:
+            return False
+        policy = self.store.get_policy_internal(tenant_id)
+        if policy is None or policy.runtime_enabled is None:
+            return tenant_id in self.legacy
+        return policy.runtime_enabled is True
+
+
 @dataclass
 class ReleaseBServices:
     data_dir: Path | None       # None when everything lives in Postgres
@@ -140,7 +149,7 @@ class ReleaseBServices:
     engines: dict[str, Any]
     service: Any
     runtime: Any
-    pilot: frozenset[str]
+    pilot: RuntimeAccess
     tasks: list[asyncio.Task] = field(default_factory=list)
     migration: Any = None
     pg: Any = None              # the PgTarget of the Postgres storage (None for local files)
@@ -328,7 +337,7 @@ def build(*, data_dir: Path | None = None, pg_target=None, http_transports=None,
         raise
     logger.info("release_b: built (%d budgets synced, %d charges held for review)", synced, len(held or ()))
     return ReleaseBServices(root, config_store, ledger, vault, gateway, forgetting, sharing, pause,
-                            jobs, engines, service, runtime, pilot_tenants(), pg=target)
+                            jobs, engines, service, runtime, RuntimeAccess(config_store, pilot_tenants()), pg=target)
 
 
 def _open_engines(root: Path | None, target=None) -> dict[str, Any]:

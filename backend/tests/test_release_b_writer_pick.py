@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.companion import config_catalog as cat
+from app.companion import config_catalog as cat, release_b_bootstrap
 from app.companion.agent_config import (
     AgentConfig,
     AgentConfigStore,
@@ -178,6 +179,7 @@ def _post(store: AgentConfigStore, body: dict):
     create = AsyncMock(return_value=row)
     with (patch.object(companions, "_check_tag", new=AsyncMock(return_value=None)),
           patch.object(companions, "_check_collection", new=AsyncMock(return_value=None)),
+          patch.object(release_b_bootstrap, "services", return_value=SimpleNamespace(pilot={"tenant-a"})),
           patch.object(companions.store, "create_companion", new=create)):
         return _make_app(store).post("/api/v1/companions", json=body), create, row["id"]
 
@@ -192,7 +194,7 @@ def _post(store: AgentConfigStore, body: dict):
 ])
 def test_a_new_character_without_an_allowed_writer_is_refused_before_anything_is_saved(monkeypatch, picked, code):
     monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
-    store = _store(release_b_rollout_enabled=True,
+    store = _store(release_b_rollout_enabled=True, settings_enabled=True,
                    allowed_writer_models=(LUNA, FLASH_LITE, "anthropic/claude-sonnet-5.5"))
     body = {k: v for k, v in BODY.items() if k != "memory_writer_model_id"}
     response, create, agent_id = _post(store, {**body, **picked})
@@ -210,7 +212,7 @@ def test_a_new_character_without_an_allowed_writer_is_refused_before_anything_is
 @pytest.mark.parametrize("writer", [LUNA, FLASH_LITE])
 def test_a_new_character_is_saved_with_exactly_the_picked_writer(monkeypatch, writer):
     monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
-    store = _store(release_b_rollout_enabled=True, allowed_writer_models=(LUNA, FLASH_LITE))
+    store = _store(release_b_rollout_enabled=True, settings_enabled=True, allowed_writer_models=(LUNA, FLASH_LITE))
     response, create, agent_id = _post(store, {**BODY, "memory_writer_model_id": writer})
     assert response.status_code == 201, response.text
     assert store.get_agent_config_internal("tenant-a", agent_id).writer_model_id == writer
@@ -222,7 +224,7 @@ def test_a_new_character_is_saved_with_exactly_the_picked_writer(monkeypatch, wr
 ])
 def test_a_new_character_without_an_engine_or_reply_model_is_refused(monkeypatch, field, code):
     monkeypatch.delenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", raising=False)
-    store = _store(release_b_rollout_enabled=True)
+    store = _store(release_b_rollout_enabled=True, settings_enabled=True)
     response, create, _ = _post(store, {k: v for k, v in BODY.items() if k != field})
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == code

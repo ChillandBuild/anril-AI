@@ -32,7 +32,7 @@ async function rolloutEnabled(page: Page): Promise<boolean> {
 }
 
 /** The admin's own API, keeping every other saved setting: omitted fields would go back to their defaults. */
-async function enableRollout() {
+async function setAccess(enabled: boolean) {
   const admin = await apiAs("admin@e2e.test");
   const url = `/api/v1/operator/clients/${TENANT_A}/ai-policy`;
   const current = await (await admin.get(url)).json();
@@ -41,13 +41,14 @@ async function enableRollout() {
   for (const key of ["tenant_id", "policy_version", "updated_by", "updated_at", "configured"]) delete settings[key];
   const { policy_version, configured } = current;
   const res = await admin.put(url, {
-    data: { ...settings, release_b_rollout_enabled: true, expected_version: configured ? policy_version : 0 },
+    data: { ...settings, release_b_rollout_enabled: enabled, settings_enabled: enabled, runtime_enabled: enabled, expected_version: configured ? policy_version : 0 },
   });
   expect(res.status(), await res.text()).toBe(200);
   await admin.dispose();
 }
 
 test("without the rollout opt-in a new agent has no AI & Memory Settings tab", async ({ page }) => {
+  await setAccess(false);
   expect(await rolloutEnabled(page)).toBe(false);
   await signIn(page, "owner-a@e2e.test");
   const owner = await apiAs("owner-a@e2e.test");
@@ -68,22 +69,27 @@ test("without the rollout opt-in a new agent has no AI & Memory Settings tab", a
   await cleanup.dispose();
 });
 
-test("owner A creates an agent and it starts on Balanced + Mem0 OSS", async ({ page }) => {
-  await enableRollout();
+test("owner A creates an agent with explicitly selected models", async ({ page }) => {
+  await setAccess(true);
   expect(await rolloutEnabled(page)).toBe(true);
   await signIn(page, "owner-a@e2e.test");
   await page.goto("/dashboard/agents/characters");
   await page.getByRole("button", { name: "New character" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await pick(page, "new-memory_engine_id", /Mem0/);
+  await pick(page, "new-memory_writer_model_id", /GPT-6 Luna Standard/);
+  await pick(page, "new-reply_model_id", /DeepSeek V4\.1 Flash/);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await page.waitForURL(/\/dashboard\/agents\/characters\/[0-9a-f-]{36}/);
   agentId = page.url().split("/").pop()!.split("?")[0];
   await page.getByRole("tab", { name: "AI & Memory Settings" }).click();
-  await expect(page.locator("#agent-preset")).toContainText("Balanced");
-  await expect(page.locator("#agent-memory-engine")).toContainText("Mem0 OSS");
+  await expect(page.locator("#agent-memory-engine")).toContainText("Mem0");
   await expect(page.locator("#agent-reply-model")).toContainText("DeepSeek V4.1 Flash");
-  await expect(page.locator("#agent-writer-model")).toContainText("GPT-6 Luna");
-  await shot(page, "06-customer-new-agent-defaults");
+  await expect(page.locator("#agent-writer-model")).toContainText("GPT-6 Luna Standard");
+  await shot(page, "06-customer-new-agent-selected");
   const config = await stored(page, agentId);
-  expect(config).toMatchObject({ engine: "mem0_oss", preset_id: "balanced" });
+  expect(config).toMatchObject({ engine: "mem0_oss", reply_model_id: "deepseek/deepseek-v4.1-flash-1214", writer_model_id: "openai/gpt-6-luna" });
 });
 
 test("owner A changes preset, reply and writer model; values survive reload", async ({ page }) => {
@@ -125,11 +131,11 @@ test("owner A disables then re-enables memory, saving each time", async ({ page 
   }
 });
 
-test("owner A cannot select Ninai: Mem0 OSS is the only engine offered", async ({ page }) => {
+test("owner A cannot select Ninai: Mem0 is the only engine offered", async ({ page }) => {
   await signIn(page, "owner-a@e2e.test");
   await openAiTab(page, agentId);
   await page.locator("#agent-memory-engine").click();
-  await expect(page.getByRole("option", { name: /Mem0 OSS/ })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: /Mem0/ })).toHaveCount(1);
   await expect(page.getByRole("option", { name: /Ninai|Card/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   expect((await stored(page, agentId)).engine).toBe("mem0_oss");
@@ -146,9 +152,10 @@ test("legacy agent (seeded): owner A previews the migration without changing any
   const seeded = await page.request.post(`${API}/__e2e/seed-agent?tenant=${TENANT_A}&kind=legacy`);
   const { agent_id } = await seeded.json();
   await page.goto(`/dashboard/agents/characters/${agent_id}`);
-  // A legacy-pinned agent has no settings tab; the preview button sits under the character tabs.
+  // Legacy settings are read-only until an explicit migration.
   await expect(page.getByText("Legacy memory engine pinned")).toBeVisible();
-  await expect(page.getByRole("tab", { name: "AI & Memory Settings" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "AI & Memory Settings" }).click();
+  await expect(page.getByText(/verified migration is required/)).toBeVisible();
   await page.getByRole("button", { name: "Preview migration" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Legacy Lakshmi");
@@ -175,7 +182,7 @@ test("legacy agent (seeded): owner A previews the migration without changing any
   expect(approval.status()).toBe(409);
   const refused = (await approval.json()).detail;
   expect(refused.code).toBe("migration_preflight_failed");
-  expect(refused.reasons).toEqual(expect.arrayContaining(["client_not_in_release_b_pilot", "destination_settings_not_staged"]));
+  expect(refused.reasons).toEqual(expect.arrayContaining(["destination_settings_not_staged"]));
   expect(refused.message).toBe("Nothing was changed or spent.");
   const executed = await admin.post(`${base}/execute`, { data: { approval_id: "never-approved" } });
   expect(executed.status()).not.toBe(200);

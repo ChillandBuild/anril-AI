@@ -26,7 +26,6 @@ def _lab_environment(root) -> None:
         "MEMORY_LAB_READERS": json.dumps({serve.T_A: [DEVELOPER]}),
         "MEMORY_LAB_V2_DB": str(root / "memory-lab-v2.sqlite3"),
         "ANRIL_RELEASE_B_EMBED_USD_PER_1M": str(catalog.EMBEDDING_TEXT_USD_PER_1M),
-        "ANRIL_RELEASE_B_PILOT_TENANTS": json.dumps([serve.T_A]),
     })
 
 
@@ -81,7 +80,7 @@ def _lab_routes(app) -> None:
 
         svc = release_b_bootstrap.services()
         tenant = serve.T_A
-        svc.config_store.put_policy(_policy(tenant, daily_limit_usd_pico=2 * UNITS_PER_USD), ADMIN)
+        svc.config_store.put_policy(_policy(tenant, settings_enabled=True, runtime_enabled=True, daily_limit_usd_pico=2 * UNITS_PER_USD), ADMIN)
         for route in ("openrouter", "openrouter_standard", "google_byok"):
             svc.vault.store_credential(tenant_id=tenant, owner_type="anril_managed", provider="openrouter",
                                        route_id=route, plaintext_key="sk-or-test-only-1234", actor=ADMIN)

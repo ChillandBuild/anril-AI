@@ -75,7 +75,7 @@ def test_operator_routes_require_admin_and_mask_credentials():
 
     # Raw secret rejected
     bad_cred = admin_client.post("/api/v1/operator/clients/tenant-a/ai-policy/credentials", json={
-        "owner_type": "customer_byok",
+        "owner_type": "anril_managed",
         "provider": "openrouter",
         "route_id": "openrouter",
         "secret_ref": "sk-plaintextsecret12345678",
@@ -85,7 +85,7 @@ def test_operator_routes_require_admin_and_mask_credentials():
 
     # Vault reference saved & masked only
     good_cred = admin_client.post("/api/v1/operator/clients/tenant-a/ai-policy/credentials", json={
-        "owner_type": "customer_byok",
+        "owner_type": "anril_managed",
         "provider": "openrouter",
         "route_id": "openrouter",
         "secret_ref": "vault://tenant-a/or",
@@ -246,9 +246,8 @@ def test_rollback_only_runs_for_the_agent_that_owns_the_migration(monkeypatch, u
     assert len(calls) == rolled_back
 
 
-@pytest.mark.parametrize("defaults, status, saved", [("", 201, 1), ("true", 503, 0)])
-def test_render_without_release_b_database_keeps_character_create_working(monkeypatch, defaults, status, saved):
-    """Release B off: create works as before. Required but unavailable: refuse before writing a row."""
+@pytest.mark.parametrize("defaults", ["", "true"])
+def test_render_without_release_b_database_keeps_character_create_working(monkeypatch, defaults):
     for name in ("ENVIRONMENT", "ANRIL_ENV", "ANRIL_RELEASE_B_CONFIG_DB"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ANRIL_RELEASE_B_DEFAULTS_ENABLED", defaults)
@@ -268,8 +267,8 @@ def test_render_without_release_b_database_keeps_character_create_working(monkey
     monkeypatch.setattr(companions, "_check_collection", _ok)
     monkeypatch.setattr(companions.store, "create_companion", _create)
     response = client.post("/api/v1/companions", json={"name": "Meera"})
-    assert response.status_code == status, response.text
-    assert len(created) == saved
+    assert response.status_code == 201, response.text
+    assert len(created) == 1
 
 
 def test_render_without_release_b_database_keeps_engine_switch_working(monkeypatch):

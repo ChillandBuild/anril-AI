@@ -65,6 +65,8 @@ export function defaultPolicyDraft(tenantId: string): ClientPolicy {
     allow_retention_edit: false,
     allow_unverified_models: false,
     release_b_rollout_enabled: false,
+    settings_enabled: false,
+    runtime_enabled: false,
     provider_routes: {
       google: "google_byok",
       anthropic: "anthropic_byok",
@@ -144,7 +146,6 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
   const [channelsText, setChannelsText] = useState("");
 
   // Add vault credential reference form (NEVER accepts or displays raw API keys)
-  const [credOwner, setCredOwner] = useState<FundingSourceId>("anril_managed");
   const [credProvider, setCredProvider] = useState<"openrouter" | "google" | "anthropic">("openrouter");
   const [credRoute, setCredRoute] = useState<RouteId>("openrouter");
   const [credSecretRef, setCredSecretRef] = useState("");
@@ -323,7 +324,7 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
     setCredSaving(true);
     try {
       const created = await operatorAgentPolicyApi.addCredentialRef(tenantId, {
-        owner_type: credOwner,
+        owner_type: "anril_managed",
         provider: credProvider,
         route_id: credRoute,
         secret_ref: trimmedRef,
@@ -592,6 +593,19 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
         </section>
       </div>
 
+      <section className={`${CARD_CLS} space-y-4`}>
+        <h3 className="text-sm font-semibold text-ink">AI &amp; Memory access</h3>
+        {([
+          { key: "settings_enabled", label: "Customer settings", helper: "Allow this client to view and edit AI and memory settings." },
+          { key: "runtime_enabled", label: "AI and memory runtime", helper: "Allow this client’s configured agents to use the new AI and memory runtime. New-agent rollout is controlled separately." },
+        ] as const).map(({ key, label, helper }) => (
+          <div key={key} className="flex items-start justify-between gap-3 rounded-xl border border-border-subtle p-3">
+            <div><p className="text-xs font-semibold text-ink">{label}</p><p className="text-[11px] text-ink-muted">{helper}</p></div>
+            <OperatorToggle checked={draft[key] ?? false} onChange={(next) => setDraft((p) => p ? { ...p, [key]: next } : p)} size="sm" aria-label={label} />
+          </div>
+        ))}
+      </section>
+
       {/* Memory rollout */}
       <section className={`${CARD_CLS} space-y-4`}>
         <h3 className="text-sm font-semibold text-ink">Memory Rollout</h3>
@@ -696,7 +710,7 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
               onChange={(v) => setDraft((p) => (p ? { ...p, default_funding_source: v as FundingSourceId } : p))}
               options={[
                 { value: "anril_managed", label: "Anril Managed (default)" },
-                { value: "customer_byok", label: "Customer BYOK" },
+                ...(draft.default_funding_source === "customer_byok" ? [{ value: "customer_byok", label: "Existing customer key", disabled: true }] : []),
               ]}
             />
           </div>
@@ -771,19 +785,24 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
           </div>
           <OperatorToggle
             checked={draft.credit_fallback_enabled}
+            disabled={!draft.credit_fallback_enabled && draft.credit_fallback_sources.includes("customer_byok")}
             onChange={(next) => setDraft((p) => (p ? { ...p, credit_fallback_enabled: next } : p))}
             size="sm"
             aria-label="Enable credit fallback"
           />
         </div>
 
-        {draft.credit_fallback_enabled && (
+        {!draft.credit_fallback_enabled && draft.credit_fallback_sources.includes("customer_byok") && (
+          <p className="text-xs text-ink-muted">Remove the existing customer key fallback before enabling credit fallback.</p>
+        )}
+        {(draft.credit_fallback_enabled || draft.credit_fallback_sources.includes("customer_byok")) && (
           <div className="flex flex-wrap gap-4">
             {(["anril_managed", "customer_byok"] as FundingSourceId[]).map((src) => (
               <label key={src} className="flex cursor-pointer items-center gap-2 text-xs text-ink">
                 <input
                   type="checkbox"
                   checked={draft.credit_fallback_sources.includes(src)}
+                  disabled={src === "customer_byok" && !draft.credit_fallback_sources.includes(src)}
                   onChange={() =>
                     setDraft((p) => (p ? {
                       ...p,
@@ -792,7 +811,7 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
                   }
                   className="h-4 w-4 accent-primary"
                 />
-                {src === "anril_managed" ? "Anril Managed" : "Customer BYOK"}
+                {src === "anril_managed" ? "Anril Managed" : "Existing customer key"}
               </label>
             ))}
           </div>
@@ -876,18 +895,6 @@ export function AgentPolicyPanel({ tenantId }: { tenantId: string }) {
         <form onSubmit={handleAddCredential} className="space-y-3 rounded-xl border border-border-subtle bg-surface-mid/30 p-4">
           <p className="text-xs font-semibold text-ink">Add vault credential reference</p>
           <div className="grid gap-3 md:grid-cols-3">
-            <div className="space-y-1">
-              <label htmlFor="cred-owner" className="text-[11px] font-medium text-ink">Owner type</label>
-              <Select
-                id="cred-owner"
-                value={credOwner}
-                onChange={(v) => setCredOwner(v as FundingSourceId)}
-                options={[
-                  { value: "anril_managed", label: "Anril Managed" },
-                  { value: "customer_byok", label: "Customer BYOK" },
-                ]}
-              />
-            </div>
             <div className="space-y-1">
               <label htmlFor="cred-provider" className="text-[11px] font-medium text-ink">Provider</label>
               <Select

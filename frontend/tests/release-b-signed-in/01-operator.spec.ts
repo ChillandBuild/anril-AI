@@ -15,6 +15,8 @@ test("operator sets client A's AI & memory policy and it persists", async ({ pag
     const box = page.getByRole("checkbox", { name, exact: true });
     await box.check();
   };
+  await allow("Allow DeepSeek V4.1 Flash 1214 as reply model");
+  await allow("Allow GPT-6 Luna Standard as writer model");
   await allow("Allow Claude Haiku 5.5 as reply model");
   await allow("Allow Claude Sonnet 5.5 as reply model");
   await allow("Allow Claude Haiku 5.5 as writer model");
@@ -22,7 +24,7 @@ test("operator sets client A's AI & memory policy and it persists", async ({ pag
   for (const preset of ["Economy", "Claude"]) {
     await page.locator("label").filter({ hasText: new RegExp(`^${preset}`) }).getByRole("checkbox").check();
   }
-  const toggles = ["Extraction timing edits", "Specialised writers (Ninai)", "Fallback chains", "Retention day edits"];
+  const toggles = ["Extraction timing edits", "Specialised writers (Ninai)", "Fallback chains", "Retention day edits", "Customer settings", "AI and memory runtime"];
   for (const name of toggles) await page.getByRole("switch", { name, exact: true }).click();
   await page.locator("#spend-daily").fill("2.50");
   await page.locator("#spend-monthly").fill("40");
@@ -58,6 +60,8 @@ test("operator sets client A's AI & memory policy and it persists", async ({ pag
   expect(policy.max_retention_chat_days).toBe(90);
   expect(policy.credit_fallback_enabled).toBe(true);
   expect(policy.allow_fallbacks).toBe(true);
+  expect(policy.settings_enabled).toBe(true);
+  expect(policy.runtime_enabled).toBe(true);
 
   // Cross-agent sharing is not offered on screen, and the API refuses it.
   await expect(page.getByRole("switch", { name: "Cross-agent memory sharing" })).toHaveCount(0);

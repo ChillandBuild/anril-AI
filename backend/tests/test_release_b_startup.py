@@ -542,3 +542,37 @@ def test_every_agent_with_settings_is_listed_for_chat_retention(env):
     _configure_without_policy(svc, "mem0_oss")
     keys = svc.config_store.list_agent_keys()
     assert keys and all(svc.config_store.get_agent_config_internal(t, a) is not None for t, a in keys)
+
+
+def test_storage_and_secrets_never_start_background_jobs(monkeypatch):
+    monkeypatch.delenv(boot.RUNTIME_FLAG, raising=False)
+    monkeypatch.setenv(boot.STORAGE_ENV, "postgres")
+    monkeypatch.delenv("ANRIL_RELEASE_B_SECRET_KEY", raising=False)
+    assert not boot.runtime_enabled()
+    monkeypatch.setenv("ANRIL_RELEASE_B_SECRET_KEY", KEY)
+    assert not boot.runtime_enabled()
+    assert boot.start(True) is None
+    monkeypatch.setenv(boot.RUNTIME_FLAG, "1")
+    assert boot.runtime_enabled()
+    monkeypatch.setenv(boot.RUNTIME_FLAG, "0")
+    assert not boot.runtime_enabled()
+
+
+def test_operator_runtime_access_changes_without_restart_and_never_assigns_an_agent(env, monkeypatch):
+    monkeypatch.setenv(boot.PILOT_ENV, '["tenant-b"]')
+    svc = _start(Network())
+    assert "tenant-a" not in svc.pilot
+    assert "tenant-b" in svc.pilot
+    store = svc.config_store
+    store.put_policy(_policy(settings_enabled=True), ADMIN)
+    assert "tenant-a" not in svc.pilot
+    store.put_policy(_policy(runtime_enabled=True), ADMIN)
+    assert "tenant-a" in svc.pilot
+    assert "tenant-c" not in svc.pilot
+    assert release_b_runtime.get_active_effective("tenant-a", {"id": "legacy"}) is None
+    assert store.get_agent_config_internal("tenant-a", "legacy") is None
+    store.put_policy(_policy("tenant-b"), ADMIN)
+    assert "tenant-b" in svc.pilot
+    store.put_policy(_policy("tenant-b", runtime_enabled=False), ADMIN)
+    assert "tenant-b" not in svc.pilot
+    assert "tenant-a" in svc.pilot

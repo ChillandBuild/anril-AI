@@ -387,6 +387,7 @@ export interface CatalogPayload {
   presets: PresetEntry[];
   /** Returned by GET /api/v1/companions/config/catalog (customer view). */
   policy_configured?: boolean;
+  release_b_rollout_enabled?: boolean;
   /** Returned by GET /api/v1/companions/config/catalog when policy_configured is true. */
   permissions?: CustomerPermissions;
   /** Optional per-role allowlists when the backend exposes them separately from `models`. */
@@ -453,6 +454,8 @@ export interface ClientPolicy {
   allow_unverified_models: boolean;
   /** New agents of this client start on Mem0. Omitted on save = the server keeps the saved value. */
   release_b_rollout_enabled?: boolean;
+  settings_enabled?: boolean;
+  runtime_enabled?: boolean;
   provider_routes: Record<string, RouteId>;
   default_funding_source: FundingSourceId;
   credit_fallback_enabled: boolean;
@@ -1592,13 +1595,18 @@ export function isLegacyPinned(effective: EffectiveConfig | null | undefined, co
 
 export function picoToUsdString(pico: number | null | undefined): string {
   if (pico === null || pico === undefined) return "";
-  const usd = pico / UNITS_PER_USD;
-  return Number.isInteger(usd) ? String(usd) : usd.toFixed(2);
+  // These are editable limits. Never round a stored budget just to render the form.
+  const digits = String(pico).padStart(13, "0");
+  const fraction = digits.slice(-12).replace(/0+$/, "");
+  const whole = digits.slice(0, -12);
+  return fraction ? `${whole}.${fraction.padEnd(2, "0")}` : whole;
 }
 
 export function usdStringToPico(input: string): number | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
+  const decimal = /^(\d+)(?:\.(\d{1,12}))?$/.exec(trimmed);
+  if (decimal) return Number(decimal[1] + (decimal[2] ?? "").padEnd(12, "0"));
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   return Math.round(parsed * UNITS_PER_USD);
@@ -1793,10 +1801,12 @@ export function buildClientPolicyUpdate(
     allow_retention_edit: draft.allow_retention_edit,
     allow_unverified_models: draft.allow_unverified_models,
     release_b_rollout_enabled: draft.release_b_rollout_enabled,
+    settings_enabled: draft.settings_enabled ?? false,
+    runtime_enabled: draft.runtime_enabled ?? false,
     provider_routes: draft.provider_routes,
     default_funding_source: draft.default_funding_source,
     credit_fallback_enabled: draft.credit_fallback_enabled,
-    credit_fallback_sources: draft.credit_fallback_enabled ? draft.credit_fallback_sources : [],
+    credit_fallback_sources: draft.credit_fallback_sources,
     daily_limit_usd_pico: form.dailyLimitUsdPico,
     monthly_limit_usd_pico: form.monthlyLimitUsdPico,
     emergency_allowance_usd_pico: form.emergencyAllowanceUsdPico,

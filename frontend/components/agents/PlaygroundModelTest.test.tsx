@@ -69,12 +69,12 @@ describe("tabs", () => {
 });
 
 describe("with the new settings screen on, the chat cannot change the live character", () => {
-  // Production keeps that screen off (NEXT_PUBLIC_RELEASE_B_SETTINGS_UI_ENABLED unset): an old-memory character then
+  // When that screen is off, an old-memory character
   // keeps main's "Use for <name>" (ModelTryNotes.test.tsx). With the screen on, the page gives the chat no save.
   const page = readFileSync(path.resolve(__dirname, "../../app/dashboard/agents/playground/page.tsx"), "utf8");
 
   it("has no direct save", () => {
-    expect(page).toMatch(/onCharacterSaved=\{settingsScreenOn\(\) \? undefined : replace\}/);
+    expect(page).toMatch(/onCharacterSaved=\{status === "not_applicable" \|\| \(!settingsScreen && status === "ready"\) \? replace : undefined\}/);
     expect(page).toMatch(/hideModel=\{status !== "not_applicable"\}/);
   });
 

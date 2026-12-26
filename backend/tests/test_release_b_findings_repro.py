@@ -7,13 +7,14 @@ Before fixing, these tests reproduce the exact integration gaps reported by the 
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.companion import config_catalog as cat
+from app.companion import config_catalog as cat, release_b_bootstrap
 from app.companion.agent_config import Actor, AgentConfigStore, ClientPolicy, ConfigError, CredentialRef, UNITS_PER_USD
 from app.companion.gateway.adapters import OpenRouterAdapter
 from app.companion.gateway.credentials import CredentialVault
@@ -49,10 +50,11 @@ def _policy(tenant_id: str = "tenant-a", **over) -> ClientPolicy:
     return ClientPolicy(**base)
 
 
-def test_finding_1_new_agent_creation_initializes_release_b_balanced_mem0():
+def test_finding_1_new_agent_creation_initializes_release_b_balanced_mem0(monkeypatch):
     """POST /api/v1/companions must save exactly the three picks (when opted in)."""
     cfg_store = AgentConfigStore()
-    cfg_store.put_policy(_policy(release_b_rollout_enabled=True), ADMIN)
+    cfg_store.put_policy(_policy(release_b_rollout_enabled=True, settings_enabled=True), ADMIN)
+    monkeypatch.setattr(release_b_bootstrap, "services", lambda: SimpleNamespace(pilot={"tenant-a"}))
     release_b_config.set_config_store_for_tests(cfg_store)
 
     app = FastAPI()

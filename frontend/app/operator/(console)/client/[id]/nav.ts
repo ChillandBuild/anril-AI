@@ -103,19 +103,11 @@ export const VALID_SECTIONS: SectionType[] = [
   ...OPERATOR_NAV_GROUPS.flatMap((g) => g.items.map((i) => i.key)),
 ];
 
-// Release B's AI & Memory Policy screen stays hidden unless this build switches it on (off in production).
-// The backend answers 404 for its API too while ANRIL_RELEASE_B_POLICY_UI_ENABLED is off.
-export function policyScreenEnabled(flag = process.env.NEXT_PUBLIC_RELEASE_B_POLICY_UI_ENABLED): boolean {
-  return flag === "1" || flag === "true";
+export function visibleOperatorNavGroups(): NavGroup[] {
+  return OPERATOR_NAV_GROUPS;
 }
 
-export function visibleOperatorNavGroups(enabled = policyScreenEnabled()): NavGroup[] {
-  if (enabled) return OPERATOR_NAV_GROUPS;
-  return OPERATOR_NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.key !== "ai-policy") }));
-}
-
-export function sectionFromUrl(value: string | null, policyEnabled = policyScreenEnabled()): SectionType {
-  if (value === "ai-policy" && !policyEnabled) return "overview";
+export function sectionFromUrl(value: string | null): SectionType {
   return VALID_SECTIONS.find((s) => s === value) ?? "overview";
 }
 

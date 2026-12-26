@@ -34,7 +34,7 @@ import time
 import uuid as _uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Container, Callable, Mapping, Sequence
 
 from .. import config_catalog as catalog
 from ..agent_config import Actor, AgentConfigStore, PermissionDeniedError
@@ -403,7 +403,7 @@ class LiveMigrationContext:
     engine: Any                    # the live Mem0ReleaseBEngine
     data_dir: Path | None            # None on Postgres: no file is kept on the server's own disk
     card_v1: CardV1Store | None
-    pilot: frozenset[str] | None   # None = no pilot list; otherwise the client must be in it
+    pilot: Container[str] | None   # None = no pilot list; otherwise the client must be in it
     runtime_check: Callable[[str, dict], dict]   # the chat's own resolver: {"engine", "mode"} or {"error"}
     config_db_path: str | None = None            # re-opened fresh to prove the switch survives a restart
     config_target: Any = None                    # the same, on Postgres: the settings store's PgTarget

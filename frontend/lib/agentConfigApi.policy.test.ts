@@ -59,6 +59,16 @@ describe("policy panel save body", () => {
     expect(body({ release_b_rollout_enabled: undefined })).not.toHaveProperty("release_b_rollout_enabled");
   });
 
+  it("saves independent access controls and defaults missing values off", () => {
+    expect(body({ settings_enabled: true, runtime_enabled: false })).toMatchObject({ settings_enabled: true, runtime_enabled: false });
+    expect(body({ settings_enabled: undefined, runtime_enabled: undefined })).toMatchObject({ settings_enabled: false, runtime_enabled: false });
+  });
+
+  it("preserves existing customer funding on unrelated saves", () => {
+    expect(body({ default_funding_source: "customer_byok", credit_fallback_enabled: false, credit_fallback_sources: ["customer_byok"] }))
+      .toMatchObject({ default_funding_source: "customer_byok", credit_fallback_enabled: false, credit_fallback_sources: ["customer_byok"] });
+  });
+
   it("never sends the read-only fields or turns sharing on", () => {
     const sent = body({ allow_sharing: true });
     expect(sent.allow_sharing).toBe(false);

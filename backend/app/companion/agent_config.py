@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 import sqlite3
 import threading
@@ -38,7 +37,6 @@ from .release_b_pg import PgTarget, open_db, require_local_allowed
 
 CATEGORIES: tuple[str, ...] = ("semantic", "episodic", "procedural")
 UNITS_PER_USD = 10**12  # picodollars — matches shared/spend_ledger.py
-DEFAULT_ROLLOUT_ENV = "ANRIL_RELEASE_B_DEFAULTS_ENABLED"
 
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
@@ -72,20 +70,8 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def release_b_defaults_enabled() -> bool:
-    """New creation defaults stay behind a rollout switch (off unless explicitly enabled)."""
-    return os.getenv(DEFAULT_ROLLOUT_ENV, "").strip().lower() in ("1", "true", "yes", "on")
-
-
 def should_initialize_release_b_for_new_agent(policy: ClientPolicy | None) -> bool:
-    """Return True only when Release B defaults are explicitly enabled for a new agent.
-
-    Mere presence of a ClientPolicy row must NEVER silently activate Release B for an
-    unapproved tenant: require either the global rollout flag OR explicit per-tenant opt-in.
-    """
-    return release_b_defaults_enabled() or (
-        policy is not None and policy.release_b_rollout_enabled is True
-    )
+    return policy is not None and policy.release_b_rollout_enabled is True
 
 
 def _assert_no_secrets(obj: Any, path: str = "") -> None:
@@ -521,6 +507,8 @@ class ClientPolicy:
     allow_retention_edit: bool = False
     allow_unverified_models: bool = False
     release_b_rollout_enabled: bool = False
+    settings_enabled: bool = False
+    runtime_enabled: bool | None = None
     provider_routes: dict[str, catalog.RouteId] = field(
         default_factory=lambda: {
             "google": "google_byok",
@@ -600,6 +588,8 @@ class ClientPolicy:
             "allow_retention_edit": self.allow_retention_edit,
             "allow_unverified_models": self.allow_unverified_models,
             "release_b_rollout_enabled": self.release_b_rollout_enabled,
+            "settings_enabled": self.settings_enabled,
+            "runtime_enabled": self.runtime_enabled,
             "provider_routes": dict(self.provider_routes),
             "default_funding_source": self.default_funding_source,
             "credit_fallback_enabled": self.credit_fallback_enabled,
@@ -1271,6 +1261,12 @@ class AgentConfigStore:
                 raise ConflictError(
                     f"Stale policy_version: expected {expected_version}, current is {current_ver}"
                 )
+            if policy.runtime_enabled is False and (not before or before.get("runtime_enabled") is not False):
+                configured = conn.execute(
+                    "SELECT 1 FROM agent_configs WHERE tenant_id = ? LIMIT 1", (policy.tenant_id,)
+                ).fetchone()
+                if configured:
+                    raise ConflictError("Live AI & Memory cannot be turned off while this client has configured agents.")
             next_ver = current_ver + 1
             saved = ClientPolicy(
                 **{**policy.to_dict(), "policy_version": next_ver, "updated_by": actor.user_id, "updated_at": _now_iso(),
@@ -1539,6 +1535,7 @@ class AgentConfigStore:
         *,
         overrides: dict[str, Any] | None = None,
         language: str = "ta-en",
+        expected_policy_version: int | None = None,
     ) -> AgentConfig:
         """Create a new agent's explicit, isolated config. Saves what was sent; a preset fills nothing."""
         if not actor.can_edit_agent(tenant_id):
@@ -1572,6 +1569,7 @@ class AgentConfigStore:
         cfg.validate(allow_legacy_engine=False)
         self._check_against_policy(cfg, policy, is_existing=False, prev=None)
         with self._tx(tenant_id, f"agent:{tenant_id}:{agent_id}") as conn:
+            self._check_create_policy(conn, tenant_id, expected_policy_version)
             exists = conn.execute(
                 "SELECT 1 FROM agent_configs WHERE tenant_id = ? AND agent_id = ?", (tenant_id, agent_id)
             ).fetchone()
@@ -1654,6 +1652,7 @@ class AgentConfigStore:
         if dry_run:
             return staged
         with self._tx(tenant_id, f"agent:{tenant_id}:{agent_id}") as conn:
+            self._check_create_policy(conn, tenant_id, policy.policy_version)
             if conn.execute("SELECT 1 FROM agent_configs WHERE tenant_id = ? AND agent_id = ?",
                             (tenant_id, agent_id)).fetchone():
                 raise ConflictError("Agent configuration already exists")
@@ -1664,6 +1663,17 @@ class AgentConfigStore:
             self._audit(conn, tenant_id=tenant_id, agent_id=agent_id, actor=actor,
                         action="agent.migration_destination_staged", before=None, after=staged.to_dict())
         return staged
+
+    def _check_create_policy(self, conn, tenant_id: str, expected_version: int | None) -> None:
+        # Serialize config insertion with runtime disable so a new agent cannot be stranded by a racing save.
+        if self._pg:
+            conn.lock(f"policy:{tenant_id}")
+        row = conn.execute("SELECT policy_version, payload FROM tenant_ai_policies WHERE tenant_id = ?",
+                           (tenant_id,)).fetchone()
+        if row is None or (expected_version is not None and row["policy_version"] != expected_version):
+            raise ConflictError("The client's AI & Memory policy changed. Reload and try again.")
+        if json.loads(row["payload"]).get("runtime_enabled") is False:
+            raise ConflictError("Enable live AI & Memory for this client before configuring agents.")
 
     def update_agent_config(
         self,
@@ -2086,6 +2096,8 @@ def _policy_from_dict(data: dict) -> ClientPolicy:
         allow_retention_edit=bool(data.get("allow_retention_edit", False)),
         allow_unverified_models=bool(data.get("allow_unverified_models", False)),
         release_b_rollout_enabled=bool(data.get("release_b_rollout_enabled", False)),
+        settings_enabled=data.get("settings_enabled") is True,
+        runtime_enabled=data.get("runtime_enabled") if isinstance(data.get("runtime_enabled"), bool) else None,
         provider_routes=dict(data.get("provider_routes") or {"google": "google_byok", "anthropic": "anthropic_byok", "embedding": catalog.FIXED_EMBEDDING_DEFAULT_ROUTE}),
         default_funding_source=data.get("default_funding_source", "anril_managed"),
         credit_fallback_enabled=bool(data.get("credit_fallback_enabled", False)),

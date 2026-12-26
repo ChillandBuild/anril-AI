@@ -30,7 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace as _dc_replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Container, Literal
 
 from app.companion import request_diagnostics
 from app.companion import config_catalog as catalog
@@ -1696,7 +1696,7 @@ _RUNTIME_LOCK = threading.RLock()
 _ACTIVE_RUNTIME: ReleaseBRuntime | None = None
 
 
-_PILOT: frozenset[str] | None = None   # None = no tenant restriction (tests); start-up passes its list
+_PILOT: Container[str] | None = None   # None = no tenant restriction (tests); production checks live policy
 
 
 class ReleaseBUnavailableError(RuntimeError):
@@ -1713,7 +1713,7 @@ def get_runtime() -> ReleaseBRuntime | None:
         return _ACTIVE_RUNTIME
 
 
-def install_runtime(runtime: ReleaseBRuntime | None, *, pilot: frozenset[str] | None = None) -> None:
+def install_runtime(runtime: ReleaseBRuntime | None, *, pilot: Container[str] | None = None) -> None:
     """Start-up wiring (release_b_bootstrap.start) and tests."""
     global _ACTIVE_RUNTIME, _PILOT
     with _RUNTIME_LOCK:
@@ -1766,7 +1766,11 @@ def get_active_effective(
         return None
     with _RUNTIME_LOCK:
         pilot = _PILOT
-    if pilot is not None and tenant_id not in pilot:
+    try:
+        allowed = pilot is None or tenant_id in pilot
+    except Exception as exc:
+        raise ReleaseBUnavailableError("Client runtime policy unavailable", reason="settings_unavailable") from exc
+    if not allowed:
         raise ReleaseBUnavailableError("This client is not approved for Release B yet", reason="not_in_pilot")
     return rt.resolve_effective(tenant_id, companion, end_user_id=end_user_id)
 

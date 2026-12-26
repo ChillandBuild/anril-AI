@@ -55,8 +55,8 @@ def _clean_environment() -> Path:
         "SUPABASE_URL": "http://127.0.0.1:9", "SUPABASE_SERVICE_KEY": "e2e-dead",
         "SUPABASE_JWT_SECRET": JWT_SECRET, "SCHEDULER_ENABLED": "false", "OUTBOUND_MODE": "dry_run",
         "FRONTEND_URL": WEB_ORIGIN,
-        "ANRIL_RELEASE_B_RUNTIME_ENABLED": "1", "ANRIL_RELEASE_B_POLICY_UI_ENABLED": "1",
-        "ANRIL_RELEASE_B_SETTINGS_UI_ENABLED": "1",
+        "ANRIL_RELEASE_B_RUNTIME_ENABLED": "1",
+        "ANRIL_RELEASE_B_EMBED_USD_PER_1M": "0.20",
         "ANRIL_RELEASE_B_DATA_DIR": str(root / "release-b"),
         "ANRIL_RELEASE_B_SECRET_KEY": base64.b64encode(b"e2e-test-key-32-bytes-long-000000"[:32]).decode(),
     })
@@ -100,9 +100,15 @@ def _harness_routes(app) -> None:
     from app.companion import release_b_bootstrap
     from app.routes.release_b_config import get_config_store
 
+    seeded = False
+
     def ready():
+        nonlocal seeded
         if release_b_bootstrap.services() is None:
             raise HTTPException(status_code=503, detail="Release B not started")
+        if not seeded:
+            seed_synthetic_credentials()
+            seeded = True
         return {"ready": True}
 
     def agent_config(tenant: str, agent: str):
@@ -132,6 +138,21 @@ def _harness_routes(app) -> None:
                    created_at="2026-12-02T00:00:00+00:00", updated_at="2026-12-02T00:00:00+00:00")
         supabase.get_supabase().table("companions").insert(row).execute()
         return {"agent_id": agent_id, "name": name}
+
+    def seed_synthetic_credentials():
+        # Loopback-only fixtures: these values are never sent to an external provider.
+        from app.companion.agent_config import Actor
+
+        svc = release_b_bootstrap.services()
+        if svc is None:
+            raise RuntimeError("Release B services unavailable in test harness")
+        actor = Actor(user_id=U_ADMIN, role="system_admin", tenant_id=T_A)
+        for tenant in (T_A, T_B):
+            for route in ("openrouter", "openrouter_standard", "google_byok", "anthropic_byok"):
+                svc.vault.store_credential(tenant_id=tenant, owner_type="anril_managed", provider="openrouter",
+                                           route_id=route, plaintext_key="e2e-only-fake-openrouter-key", actor=actor)
+            svc.vault.store_credential(tenant_id=tenant, owner_type="anril_managed", provider="google",
+                                       route_id="direct_google", plaintext_key="e2e-only-fake-google-key", actor=actor)
 
     app.add_api_route("/__e2e/ready", ready, methods=["GET"])
     app.add_api_route("/__e2e/agent-config", agent_config, methods=["GET"])
